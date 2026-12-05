@@ -31,13 +31,15 @@ internal static class SettingsStore
     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
     "MiniDeepCoolDigital", "config.json");
 
-  public static AppSettings Load(out string? warning)
+  public static AppSettings Load(out string? warning) => Load(FilePath, out warning);
+
+  internal static AppSettings Load(string path, out string? warning)
   {
     warning = null;
-    if (!File.Exists(FilePath)) return new AppSettings();
+    if (!File.Exists(path)) return new AppSettings();
     try
     {
-      return (JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), JsonOptions)
+      return (JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), JsonOptions)
         ?? new AppSettings()).Validated();
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
@@ -47,17 +49,17 @@ internal static class SettingsStore
     }
   }
 
-  public static void Save(AppSettings settings)
+  public static void Save(AppSettings settings) => Save(FilePath, settings);
+
+  internal static void Save(string path, AppSettings settings)
   {
-    var path = FilePath;
-    var directory = Path.GetDirectoryName(path)!;
-    Directory.CreateDirectory(directory);
+    var directory = Path.GetDirectoryName(path);
+    if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
     var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
     try
     {
       File.WriteAllText(temporary, JsonSerializer.Serialize(settings.Validated(), JsonOptions));
-      if (File.Exists(path)) File.Replace(temporary, path, null);
-      else File.Move(temporary, path);
+      File.Move(temporary, path, overwrite: true);
     }
     finally
     {

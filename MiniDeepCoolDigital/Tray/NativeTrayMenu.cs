@@ -14,6 +14,27 @@ internal static class NativeTrayMenu
   private const uint TpmNoNotify = 0x0080;
   private const uint TpmReturnCommand = 0x0100;
 
+  private const int PreferredAppModeAllowDark = 1;
+
+  public static void EnableDarkMode()
+  {
+    try
+    {
+      _ = SetPreferredAppMode(PreferredAppModeAllowDark);
+      FlushMenuThemes();
+    }
+    catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException)
+    {
+      // Older Windows builds do not expose uxtheme dark menu ordinals.
+    }
+  }
+
+  public static void RefreshTheme()
+  {
+    try { FlushMenuThemes(); }
+    catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
+  }
+
   public static void Show(IntPtr owner, Point position, ToolStripItemCollection items)
   {
     var root = CreatePopupMenu();
@@ -107,4 +128,10 @@ internal static class NativeTrayMenu
   [DllImport("user32.dll", SetLastError = true)]
   [return: MarshalAs(UnmanagedType.Bool)]
   private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
+
+  [DllImport("uxtheme.dll", EntryPoint = "#135")]
+  private static extern int SetPreferredAppMode(int preferredAppMode);
+
+  [DllImport("uxtheme.dll", EntryPoint = "#136")]
+  private static extern void FlushMenuThemes();
 }

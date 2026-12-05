@@ -1,4 +1,4 @@
-param(
+﻿param(
   [string]$Dotnet = 'dotnet'
 )
 
@@ -24,6 +24,7 @@ $temporaryZip = "$zip.partial.zip"
 
 Push-Location $PSScriptRoot
 try {
+  if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
   & $Dotnet build $project -c Release -r win-x64 --no-self-contained -o $output
   if ($LASTEXITCODE -ne 0) { throw "Release 构建失败，退出码：$LASTEXITCODE" }
 

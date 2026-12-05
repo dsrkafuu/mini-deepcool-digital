@@ -3,10 +3,13 @@
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <AssemblyName>MiniDeepCoolDigital</AssemblyName>
-    <Version>0.1.1</Version>
+    <Version>0.1.2</Version>
+    <Product>Mini DeepCool Digital</Product>
+    <Description>Lightweight Windows system tray display utility for DeepCool CH270 DIGITAL</Description>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\DeepCool.ico</ApplicationIcon>
   </PropertyGroup>

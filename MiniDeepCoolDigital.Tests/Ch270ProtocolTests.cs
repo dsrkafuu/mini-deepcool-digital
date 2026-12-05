@@ -37,4 +37,26 @@ public sealed class Ch270ProtocolTests
     Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
       Ch270Protocol.Encode(new DisplaySample(DisplayMode.Cpu, temperature, 1, 1, 1)));
   }
+
+  [TestMethod]
+  public void Encode_RejectsInvalidModeAndOutOfRangeMetrics()
+  {
+    Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+      Ch270Protocol.Encode(new DisplaySample((DisplayMode)99, 40, 50, 20, 3000)));
+    Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+      Ch270Protocol.Encode(new DisplaySample(DisplayMode.Cpu, 40, -1, 20, 3000)));
+    Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+      Ch270Protocol.Encode(new DisplaySample(DisplayMode.Cpu, 40, 70000, 20, 3000)));
+    Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+      Ch270Protocol.Encode(new DisplaySample(DisplayMode.Cpu, 40, 50, 101, 3000)));
+    Assert.ThrowsExactly<ArgumentOutOfRangeException>(() =>
+      Ch270Protocol.Encode(new DisplaySample(DisplayMode.Cpu, 40, 50, 20, float.PositiveInfinity)));
+  }
+
+  [TestMethod]
+  public void Encode_NormalizesNegativeZeroTemperature()
+  {
+    var report = Ch270Protocol.Encode(new DisplaySample(DisplayMode.Cpu, -0.0f, 10, 0, 1000));
+    Assert.AreEqual(0u, BinaryPrimitives.ReadUInt32BigEndian(report.AsSpan(10, 4)));
+  }
 }

@@ -10,10 +10,14 @@ internal static class Program
     using var instance = new Mutex(true, "Local\\MiniDeepCoolDigital", out var firstInstance);
     if (!firstInstance) return;
     ApplicationConfiguration.Initialize();
-    try { Application.Run(new TrayAppContext()); }
+    try
+    {
+      using var context = new TrayAppContext();
+      Application.Run(context);
+    }
     catch (Exception error)
     {
-      MessageBox.Show($"启动失败：{error.Message}", "mini-deepcool-digital", MessageBoxButtons.OK, MessageBoxIcon.Error);
+      MessageBox.Show($"启动失败：{error.Message}", "Mini DeepCool Digital", MessageBoxButtons.OK, MessageBoxIcon.Error);
     }
   }
 }

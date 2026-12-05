@@ -1,3 +1,8 @@
 **/bin/
 **/obj/
+.temp/
 .vs/
+.vscode/
+*.user
+*.suo
+*.log

@@ -6,9 +6,12 @@ using System.Security.Principal;
 namespace MiniDeepCoolDigital.Sensors;
 
 internal sealed record GpuChoice(string Identifier, string Name);
+internal readonly record struct SensorReading(SensorType Type, string Name, float Value);
 
-internal sealed class HardwareSensors : IDisposable
+internal sealed class HardwareSensors : ISensorSource
 {
+  private static readonly string[] CpuClockAverageNames = ["CPU Core Average", "Core Average", "Cores (Average)"];
+
   private readonly Computer _computer = new() { IsCpuEnabled = true, IsGpuEnabled = true };
   private bool _opened;
 
@@ -21,7 +24,7 @@ internal sealed class HardwareSensors : IDisposable
 
   public IReadOnlyList<GpuChoice> Gpus => _computer.Hardware
     .Where(IsGpu)
-    .OrderBy(GpuRank)
+    .OrderBy(h => RankGpu(h.HardwareType, h.Name))
     .ThenBy(h => h.Identifier.ToString(), StringComparer.Ordinal)
     .Select(h => new GpuChoice(h.Identifier.ToString(), h.Name))
     .ToArray();
@@ -35,19 +38,16 @@ internal sealed class HardwareSensors : IDisposable
     if (hardware is null) throw new InvalidOperationException(mode == DisplayMode.Cpu ? "未发现 CPU" : "未发现所选 GPU");
 
     UpdateTree(hardware);
-    var sensors = EnumerateSensors(hardware)
+    var readings = EnumerateSensors(hardware)
       .Where(s => s.Value is float value && float.IsFinite(value))
+      .Select(s => new SensorReading(s.SensorType, s.Name, s.Value!.Value))
       .ToArray();
 
     if (mode == DisplayMode.Cpu)
     {
       try
       {
-        return new DisplaySample(mode,
-          Require(sensors, SensorType.Temperature, "CPU 温度", "CPU Package", "CPU (Tctl/Tdie)", "Core (Tctl/Tdie)"),
-          Require(sensors, SensorType.Power, "CPU 功耗", "CPU Package", "Package"),
-          Require(sensors, SensorType.Load, "CPU 使用率", "CPU Total"),
-          CpuClock(sensors));
+        return BuildCpuSample(readings);
       }
       catch (InvalidOperationException error)
       {
@@ -57,12 +57,22 @@ internal sealed class HardwareSensors : IDisposable
       }
     }
 
-    return new DisplaySample(mode,
-      Require(sensors, SensorType.Temperature, "GPU 温度", "GPU Core", "GPU Temperature"),
-      Require(sensors, SensorType.Power, "GPU 功耗", "GPU Power", "GPU Board Power", "GPU Package"),
-      Require(sensors, SensorType.Load, "GPU 使用率", "GPU Core", "GPU Load"),
-      Require(sensors, SensorType.Clock, "GPU 频率", "GPU Core", "GPU Clock"));
+    return BuildGpuSample(readings);
   }
+
+  internal static DisplaySample BuildCpuSample(ReadOnlySpan<SensorReading> sensors) => new(
+    DisplayMode.Cpu,
+    Require(sensors, SensorType.Temperature, "CPU 温度", "CPU Package", "CPU (Tctl/Tdie)", "Core (Tctl/Tdie)"),
+    Require(sensors, SensorType.Power, "CPU 功耗", "CPU Package", "Package"),
+    Require(sensors, SensorType.Load, "CPU 使用率", "CPU Total"),
+    CpuClock(sensors));
+
+  internal static DisplaySample BuildGpuSample(ReadOnlySpan<SensorReading> sensors) => new(
+    DisplayMode.Gpu,
+    Require(sensors, SensorType.Temperature, "GPU 温度", "GPU Core", "GPU Temperature"),
+    Require(sensors, SensorType.Power, "GPU 功耗", "GPU Power", "GPU Board Power", "GPU Package"),
+    Require(sensors, SensorType.Load, "GPU 使用率", "GPU Core", "GPU Load"),
+    Require(sensors, SensorType.Clock, "GPU 频率", "GPU Core", "GPU Clock"));
 
   public string Describe()
   {
@@ -98,7 +108,7 @@ internal sealed class HardwareSensors : IDisposable
   private IHardware? SelectGpu(string? identifier)
   {
     var candidates = _computer.Hardware.Where(IsGpu)
-      .OrderBy(GpuRank)
+      .OrderBy(h => RankGpu(h.HardwareType, h.Name))
       .ThenBy(h => h.Identifier.ToString(), StringComparer.Ordinal);
     return identifier is null
       ? candidates.FirstOrDefault()
@@ -108,10 +118,10 @@ internal sealed class HardwareSensors : IDisposable
   private static bool IsGpu(IHardware hardware) => hardware.HardwareType is
     HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;
 
-  private static int GpuRank(IHardware hardware) => hardware.HardwareType switch
+  internal static int RankGpu(HardwareType hardwareType, string name) => hardwareType switch
   {
     HardwareType.GpuNvidia => 0,
-    HardwareType.GpuAmd when hardware.Name.Contains("Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase) => 2,
+    HardwareType.GpuAmd when name.Contains("Radeon(TM) Graphics", StringComparison.OrdinalIgnoreCase) => 2,
     HardwareType.GpuAmd => 1,
     HardwareType.GpuIntel => 3,
     _ => 4
@@ -119,11 +129,17 @@ internal sealed class HardwareSensors : IDisposable
 
   private static void UpdateTree(IHardware hardware)
   {
+    DisableHistory(hardware);
     hardware.Update();
+    DisableHistory(hardware);
+    foreach (var child in hardware.SubHardware) UpdateTree(child);
+  }
+
+  private static void DisableHistory(IHardware hardware)
+  {
     foreach (var sensor in hardware.Sensors)
       if (sensor.ValuesTimeWindow != TimeSpan.Zero)
         sensor.ValuesTimeWindow = TimeSpan.Zero;
-    foreach (var child in hardware.SubHardware) UpdateTree(child);
   }
 
   private static IEnumerable<ISensor> EnumerateSensors(IHardware hardware)
@@ -133,31 +149,47 @@ internal sealed class HardwareSensors : IDisposable
       foreach (var sensor in EnumerateSensors(child)) yield return sensor;
   }
 
-  private static float Require(ISensor[] sensors, SensorType type, string label, params string[] names)
+  private static float Require(ReadOnlySpan<SensorReading> sensors, SensorType type, string label, params ReadOnlySpan<string> names)
   {
     foreach (var name in names)
     {
-      var sensor = sensors.FirstOrDefault(s => s.SensorType == type &&
-        string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-      if (sensor?.Value is float value && (type == SensorType.Load || value > 0)) return value;
+      foreach (var sensor in sensors)
+      {
+        if (sensor.Type == type && string.Equals(sensor.Name, name, StringComparison.OrdinalIgnoreCase) &&
+            (type == SensorType.Load || sensor.Value > 0))
+          return sensor.Value;
+      }
     }
     throw new InvalidOperationException($"{label}不可用");
   }
 
-  private static float CpuClock(ISensor[] sensors)
+  private static float CpuClock(ReadOnlySpan<SensorReading> sensors)
   {
-    foreach (var name in new[] { "CPU Core Average", "Core Average", "Cores (Average)" })
+    foreach (var name in CpuClockAverageNames)
     {
-      var match = sensors.FirstOrDefault(s => s.SensorType == SensorType.Clock &&
-        string.Equals(s.Name, name, StringComparison.OrdinalIgnoreCase));
-      if (match?.Value is float value && value > 0) return value;
+      foreach (var sensor in sensors)
+      {
+        if (sensor.Type == SensorType.Clock && string.Equals(sensor.Name, name, StringComparison.OrdinalIgnoreCase) &&
+            sensor.Value > 0)
+          return sensor.Value;
+      }
     }
-    var cores = sensors.Where(s => s.SensorType == SensorType.Clock &&
-      (s.Name.StartsWith("CPU Core #", StringComparison.OrdinalIgnoreCase) ||
-       s.Name.StartsWith("Core #", StringComparison.OrdinalIgnoreCase)) &&
-      !s.Name.Contains("Effective", StringComparison.OrdinalIgnoreCase))
-      .Select(s => s.Value!.Value).Where(value => value > 0).ToArray();
-    if (cores.Length > 0) return cores.Average();
+
+    var sum = 0d;
+    var count = 0;
+    foreach (var sensor in sensors)
+    {
+      if (sensor.Type == SensorType.Clock &&
+          (sensor.Name.StartsWith("CPU Core #", StringComparison.OrdinalIgnoreCase) ||
+           sensor.Name.StartsWith("Core #", StringComparison.OrdinalIgnoreCase)) &&
+          !sensor.Name.Contains("Effective", StringComparison.OrdinalIgnoreCase) &&
+          sensor.Value > 0)
+      {
+        sum += sensor.Value;
+        count++;
+      }
+    }
+    if (count > 0) return (float)(sum / count);
     throw new InvalidOperationException("缺少 CPU 核心频率传感器");
   }
 
