@@ -5,7 +5,6 @@ using System.Security.Principal;
 
 namespace MiniDeepCoolDigital.Sensors;
 
-internal sealed record GpuChoice(string Identifier, string Name);
 internal readonly record struct SensorReading(SensorType Type, string Name, float Value);
 
 internal sealed class HardwareSensors : ISensorSource
@@ -22,10 +21,12 @@ internal sealed class HardwareSensors : ISensorSource
     _opened = true;
   }
 
-  public IReadOnlyList<GpuChoice> Gpus => _computer.Hardware
+  private IOrderedEnumerable<IHardware> OrderedGpus => _computer.Hardware
     .Where(IsGpu)
     .OrderBy(h => RankGpu(h.HardwareType, h.Name))
-    .ThenBy(h => h.Identifier.ToString(), StringComparer.Ordinal)
+    .ThenBy(h => h.Identifier.ToString(), StringComparer.Ordinal);
+
+  public IReadOnlyList<GpuChoice> Gpus => OrderedGpus
     .Select(h => new GpuChoice(h.Identifier.ToString(), h.Name))
     .ToArray();
 
@@ -105,15 +106,9 @@ internal sealed class HardwareSensors : ISensorSource
     return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
   }
 
-  private IHardware? SelectGpu(string? identifier)
-  {
-    var candidates = _computer.Hardware.Where(IsGpu)
-      .OrderBy(h => RankGpu(h.HardwareType, h.Name))
-      .ThenBy(h => h.Identifier.ToString(), StringComparer.Ordinal);
-    return identifier is null
-      ? candidates.FirstOrDefault()
-      : candidates.FirstOrDefault(h => h.Identifier.ToString() == identifier);
-  }
+  private IHardware? SelectGpu(string? identifier) => identifier is null
+    ? OrderedGpus.FirstOrDefault()
+    : OrderedGpus.FirstOrDefault(h => h.Identifier.ToString() == identifier);
 
   private static bool IsGpu(IHardware hardware) => hardware.HardwareType is
     HardwareType.GpuNvidia or HardwareType.GpuAmd or HardwareType.GpuIntel;

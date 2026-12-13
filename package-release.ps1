@@ -6,7 +6,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$project = Join-Path $PSScriptRoot 'MiniDeepCoolDigital/MiniDeepCoolDigital.csproj'
+$project = Join-Path $PSScriptRoot 'src/MiniDeepCoolDigital/MiniDeepCoolDigital.csproj'
 [xml]$projectXml = Get-Content -LiteralPath $project -Raw
 $versionNode = $projectXml.SelectSingleNode('/Project/PropertyGroup/Version')
 $frameworkNode = $projectXml.SelectSingleNode('/Project/PropertyGroup/TargetFramework')
@@ -17,7 +17,7 @@ if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$
 }
 if ([string]::IsNullOrWhiteSpace($framework)) { throw '项目缺少 TargetFramework' }
 
-$bin = Join-Path $PSScriptRoot 'MiniDeepCoolDigital/bin'
+$bin = Join-Path (Split-Path -Parent $project) 'bin'
 $output = Join-Path $bin "Release/$framework/win-x64"
 $zip = Join-Path $bin "MiniDeepCoolDigital-$version-x64.zip"
 $temporaryZip = "$zip.partial.zip"

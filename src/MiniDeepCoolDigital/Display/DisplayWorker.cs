@@ -5,19 +5,6 @@ using MiniDeepCoolDigital.Sensors;
 
 namespace MiniDeepCoolDigital.Display;
 
-internal interface ISensorSource : IDisposable
-{
-  void Open();
-  IReadOnlyList<GpuChoice> Gpus { get; }
-  DisplaySample Read(DisplayMode mode, string? gpuIdentifier);
-  string Describe();
-}
-
-internal interface IDisplaySink : IDisposable
-{
-  void Write(byte[] report);
-}
-
 internal sealed class DisplayWorker
 {
   private readonly Channel<WorkerCommand> _commands = Channel.CreateUnbounded<WorkerCommand>(

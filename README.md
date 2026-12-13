@@ -19,22 +19,25 @@
 
 安装运行依赖后，启动 `MiniDeepCoolDigital.exe`，按提示授予管理员权限。在系统托盘中右键程序图标，即可选择显示模式、更新频率等选项。暂停更新后，CH270 会在等待片刻后自行熄屏。
 
-## 构建
+## 开发与构建
 
-使用 .NET 10 SDK，在仓库根目录运行：
+使用 [mise](https://mise.jdx.dev/) 管理 .NET 10 SDK（`mise use -g dotnet@10`），在仓库根目录构建并运行单元测试。系统已能直接找到 SDK 时可省略 `mise exec --`。
 
 ```powershell
-dotnet build -c Release
+mise exec -- dotnet build -c Release
+mise exec -- dotnet test -c Release --no-build
 ```
 
-程序位于 `MiniDeepCoolDigital/bin/Release/net10.0-windows/`。实现细节见[技术方案](docs/technical-plan.md)。
+程序位于 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/`。实现细节见[技术方案](docs/technical-plan.md)。
 
-需要 Windows x64 压缩包时，运行 `./package-release.ps1`。脚本会构建 Release，并按项目版本号在 `MiniDeepCoolDigital/bin/` 生成 `MiniDeepCoolDigital-<版本号>-x64.zip`。
+修改 `assets/DeepCool-original.png` 后，运行 `./tools/generate-icons.ps1` 重新生成应用和托盘共用的多尺寸图标。
+
+需要 Windows x64 压缩包时，运行 `./package-release.ps1`。使用 mise 时可运行 `./package-release.ps1 -Dotnet (mise which dotnet)`。脚本会构建 Release，并按项目版本号在 `src/MiniDeepCoolDigital/bin/` 生成 `MiniDeepCoolDigital-<版本号>-x64.zip`。
 
 ## 添加新设备
 
 本项目目前只适配并实机验证了 CH270 DIGITAL。添加其他型号时，可以参考 [deepcool-digital-linux 的设备列表](https://github.com/Nortank12/deepcool-digital-linux/blob/main/device-list/README.md)及其[协议映射表](https://github.com/Nortank12/deepcool-digital-linux/tree/main/device-list/tables)，先确认 VID/PID、报文格式和设备支持的显示模式。上游项目用于协议研究，本项目独立实现 Windows 通信，不直接复制其代码。
 
-1. 参考 `MiniDeepCoolDigital/Devices/Ch270Device.cs` 和 `Ch270Protocol.cs`，为新设备实现识别、连接和报文编码；不要仅凭相同品牌或系列复用 CH270 报文。
-2. 在 `MiniDeepCoolDigital/Display/DisplayWorker.cs` 中接入新设备的枚举与写入，并让托盘设备菜单显示正确型号。只有设备确实支持的模式才应发送。
-3. 在 `MiniDeepCoolDigital.Tests/` 加入报文字段与校验测试，再用真实设备确认显示内容、模式切换和断线重连。未经实机验证的型号应明确标为“未实机验证”。
+1. 参考 [Ch270Device.cs](src/MiniDeepCoolDigital/Devices/Ch270Device.cs) 和 [Ch270Protocol.cs](src/MiniDeepCoolDigital/Devices/Ch270Protocol.cs)，为新设备实现识别、连接和报文编码；不要仅凭相同品牌或系列复用 CH270 报文。
+2. 在 [DisplayWorker.cs](src/MiniDeepCoolDigital/Display/DisplayWorker.cs) 中接入新设备的枚举与写入，并让托盘设备菜单显示正确型号。只有设备确实支持的模式才应发送。
+3. 在 [tests/MiniDeepCoolDigital.Tests/](tests/MiniDeepCoolDigital.Tests/) 加入报文字段与校验测试，再用真实设备确认显示内容、模式切换和断线重连。未经实机验证的型号应明确标为“未实机验证”。

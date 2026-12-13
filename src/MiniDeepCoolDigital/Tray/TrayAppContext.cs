@@ -1,6 +1,7 @@
 using Microsoft.Win32;
 using MiniDeepCoolDigital.Configuration;
 using MiniDeepCoolDigital.Devices;
+using MiniDeepCoolDigital.Diagnostics;
 using MiniDeepCoolDigital.Display;
 using MiniDeepCoolDigital.Sensors;
 
@@ -28,8 +29,7 @@ internal sealed class TrayAppContext : ApplicationContext
   private IReadOnlyList<DeviceChoice>? _shownDevices;
   private IReadOnlyList<GpuChoice>? _shownGpus;
   private AppSettings _settings;
-  private Form? _diagnosticsForm;
-  private TextBox? _diagnosticsBox;
+  private DiagnosticsForm? _diagnosticsForm;
   private bool _menuOpen;
   private bool _startupBusy;
   private bool _exiting;
@@ -248,7 +248,7 @@ internal sealed class TrayAppContext : ApplicationContext
     foreach (var (seconds, item) in _intervals) item.Checked = _settings.UpdateSeconds == seconds;
   }
 
-  private static Icon LoadTrayIcon()
+  internal static Icon LoadTrayIcon()
   {
     using var resource = typeof(TrayAppContext).Assembly.GetManifestResourceStream("MiniDeepCoolDigital.Assets.DeepCool.ico")
       ?? throw new InvalidOperationException("缺少托盘图标资源");
@@ -314,87 +314,12 @@ internal sealed class TrayAppContext : ApplicationContext
   private void ShowDiagnosticsDialog(string details)
   {
     if (_disposed || _exiting) return;
-    if (_diagnosticsForm is not null && !_diagnosticsForm.IsDisposed)
+    if (_diagnosticsForm is null)
     {
-      if (_diagnosticsBox is not null) _diagnosticsBox.Text = details;
-      if (_diagnosticsForm.WindowState == FormWindowState.Minimized)
-        _diagnosticsForm.WindowState = FormWindowState.Normal;
-      _diagnosticsForm.Activate();
-      return;
+      _diagnosticsForm = new DiagnosticsForm(AppTitle, _trayIcon, _worker.DescribeAsync);
+      _diagnosticsForm.FormClosed += (_, _) => _diagnosticsForm = null;
     }
-
-    var font = new Font("Consolas", 9.5f);
-    var textBox = new TextBox
-    {
-      Dock = DockStyle.Fill,
-      Multiline = true,
-      ReadOnly = true,
-      ScrollBars = ScrollBars.Both,
-      WordWrap = false,
-      Font = font,
-      Text = details
-    };
-
-    var refreshButton = new Button { Text = "刷新", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-    var copyButton = new Button { Text = "复制", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-    var closeButton = new Button { Text = "关闭", AutoSize = true, Padding = new Padding(8, 2, 8, 2) };
-
-    var buttons = new FlowLayoutPanel
-    {
-      Dock = DockStyle.Bottom,
-      FlowDirection = FlowDirection.RightToLeft,
-      AutoSize = true,
-      Padding = new Padding(8)
-    };
-    buttons.Controls.AddRange([closeButton, copyButton, refreshButton]);
-
-    var form = new Form
-    {
-      Text = $"传感器诊断 - {AppTitle}",
-      Icon = _trayIcon,
-      StartPosition = FormStartPosition.CenterScreen,
-      Size = new Size(640, 480),
-      MinimumSize = new Size(460, 320),
-      CancelButton = closeButton
-    };
-    form.Controls.Add(textBox);
-    form.Controls.Add(buttons);
-
-    refreshButton.Click += async (_, _) =>
-    {
-      refreshButton.Enabled = false;
-      try
-      {
-        var updated = await _worker.DescribeAsync();
-        if (!form.IsDisposed) textBox.Text = updated;
-      }
-      catch (Exception error)
-      {
-        if (!form.IsDisposed) textBox.Text = $"传感器诊断失败：{error.Message}";
-      }
-      finally
-      {
-        if (!form.IsDisposed) refreshButton.Enabled = true;
-      }
-    };
-    copyButton.Click += (_, _) =>
-    {
-      try { Clipboard.SetText(textBox.Text); }
-      catch (Exception error) { MessageBox.Show(form, $"复制失败：{error.Message}", AppTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
-    };
-    closeButton.Click += (_, _) => form.Close();
-    form.FormClosed += (_, _) =>
-    {
-      _diagnosticsForm = null;
-      _diagnosticsBox = null;
-      font.Dispose();
-      form.Dispose();
-    };
-
-    _diagnosticsForm = form;
-    _diagnosticsBox = textBox;
-    form.Show();
-    form.Activate();
+    _diagnosticsForm.ShowDetails(details);
   }
 
   private async void ExitAsync()
@@ -404,7 +329,7 @@ internal sealed class TrayAppContext : ApplicationContext
     if (!_disposed)
     {
       _icon.Visible = false;
-      if (_diagnosticsForm is not null && !_diagnosticsForm.IsDisposed) _diagnosticsForm.Close();
+      _diagnosticsForm?.Close();
     }
     try { await _worker.StopAsync(); }
     catch { /* Best effort shutdown. */ }
@@ -421,9 +346,8 @@ internal sealed class TrayAppContext : ApplicationContext
       SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
       _icon.MouseUp -= OnTrayMouseUp;
       _icon.Visible = false;
-      if (_diagnosticsForm is not null && !_diagnosticsForm.IsDisposed) _diagnosticsForm.Dispose();
+      _diagnosticsForm?.Dispose();
       _diagnosticsForm = null;
-      _diagnosticsBox = null;
       try { _worker.StopAsync().GetAwaiter().GetResult(); } catch { /* Best effort shutdown. */ }
       _icon.Dispose();
       _trayIcon.Dispose();

@@ -21,27 +21,32 @@ CH270 DIGITAL 第四块固定显示当前模式的频率。没有 PSU 模式、�
 - **托盘**：Windows Forms `ApplicationContext` 和 `NotifyIcon` 管理生命周期与通知图标；右键菜单通过 Win32 弹出菜单 API 绘制，跟随 Windows 浅色/深色系统主题并支持 PerMonitorV2 DPI。常驻时没有可见主窗口；传感器诊断以可滚动窗口按需打开。菜单事件仅更新状态并通知后台工作者，不阻塞于硬件 I/O 或计划任务查询。
 - **硬件数据**：进程内直接调用 `LibreHardwareMonitorLib`，首版固定 NuGet 稳定版 `0.9.6`。不启动其图形程序，也不依赖 RTSS 运行。用户现有 RTSS Overlay 的 Internal HAL 仅作本机数值对照。
 - **设备通信**：使用 `HidSharp` `2.6.4` 枚举和访问 Windows HID，CH270 报文在本仓库独立编码。报告 ID、长度和写入方式以 CH270 Windows 实机探针为准。
-- **构建与打包**：日常运行 `dotnet build -c Release`，直接使用 `MiniDeepCoolDigital/bin/Release/net10.0-windows/` 中的产物；生产打包运行 `package-release.ps1`，构建 win-x64 Release 并在应用项目的 `bin/` 中生成带版本号的 ZIP。不使用 `dotnet publish`。测量整个进程的 CPU 与私有内存，不假定 .NET 必然比官方软件占用更少。
+- **构建与打包**：日常运行 `dotnet build -c Release`，直接使用 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/` 中的产物；生产打包运行 `package-release.ps1`，构建 win-x64 Release 并在应用项目的 `bin/` 中生成带版本号的 ZIP。不使用 `dotnet publish`。测量整个进程的 CPU 与私有内存，不假定 .NET 必然比官方软件占用更少。
 
 不再保留 Rust、跨进程传感器辅助程序或两套运行时。
 
 ## 3. 代码结构与工作者
 
-应用项目和测试项目分别放在根目录下的同级文件夹。根目录保留解决方案、SDK 配置、文档等通用文件；测试使用 MSTest，由 `dotnet test` 运行：
+应用和测试项目分别放在 `src/` 和 `tests/` 下。根目录保留解决方案、SDK 配置和打包入口。在根目录运行 `dotnet test` 执行 MSTest 测试。
 
 ```text
 MiniDeepCoolDigital.slnx
 global.json
+package-release.ps1
+assets/               图标源文件
+tools/                图标生成脚本
 docs/
-MiniDeepCoolDigital/
+src/MiniDeepCoolDigital/
   MiniDeepCoolDigital.csproj
   Program.cs          启动与单实例
+  Assets/             应用和托盘内嵌图标
   Tray/               菜单与 UI 线程调度
-  Configuration/      当前用户配置与保存
+  Diagnostics/        传感器诊断窗口
+  Configuration/      当前用户配置与开机启动任务
   Sensors/            LibreHardwareMonitor 初始化、采样和映射
   Devices/            HID 枚举、CH270 协议与连接
-  Display/            CPU/GPU 通用样本、校验、定时工作者
-MiniDeepCoolDigital.Tests/
+  Display/            CPU/GPU 通用样本与定时工作者
+tests/MiniDeepCoolDigital.Tests/
   MiniDeepCoolDigital.Tests.csproj
 ```
 

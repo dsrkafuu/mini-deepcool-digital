@@ -1,9 +1,6 @@
 using HidSharp;
-using MiniDeepCoolDigital.Display;
 
 namespace MiniDeepCoolDigital.Devices;
-
-internal sealed record DeviceChoice(string Path, string Name);
 
 internal sealed class Ch270Device : IDisplaySink
 {

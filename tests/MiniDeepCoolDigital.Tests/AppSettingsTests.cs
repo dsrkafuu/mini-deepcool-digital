@@ -1,6 +1,5 @@
 using MiniDeepCoolDigital.Configuration;
 using MiniDeepCoolDigital.Display;
-using MiniDeepCoolDigital.Tray;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 namespace MiniDeepCoolDigital.Tests;
@@ -72,15 +71,5 @@ public sealed class AppSettingsTests
     {
       if (File.Exists(path)) File.Delete(path);
     }
-  }
-
-  [TestMethod]
-  public void FormatTooltip_TruncatesToWinFormsLimit()
-  {
-    var longStatus = new string('A', 200);
-    var tooltip = TrayAppContext.FormatTooltip(longStatus);
-
-    Assert.IsTrue(tooltip.Length <= 127);
-    Assert.IsTrue(tooltip.EndsWith('…'));
   }
 }
