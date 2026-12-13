@@ -1,59 +1,35 @@
-﻿param(
-  [string]$Dotnet = 'dotnet'
-)
+param([string]$Dotnet = 'dotnet')
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-
-$project = Join-Path $PSScriptRoot 'src/MiniDeepCoolDigital/MiniDeepCoolDigital.csproj'
-[xml]$projectXml = Get-Content -LiteralPath $project -Raw
-$versionNode = $projectXml.SelectSingleNode('/Project/PropertyGroup/Version')
-$frameworkNode = $projectXml.SelectSingleNode('/Project/PropertyGroup/TargetFramework')
-$version = if ($null -eq $versionNode) { '' } else { $versionNode.InnerText }
-$framework = if ($null -eq $frameworkNode) { '' } else { $frameworkNode.InnerText }
-if ($version -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$') {
-  throw "项目版本号无效：$version"
+$name = 'MiniDeepCoolDigital'
+$root = Join-Path $PSScriptRoot "src/$name"
+$project = Join-Path $root "$name.csproj"
+[xml]$xml = Get-Content -LiteralPath $project -Raw
+$version = $xml.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+  throw "Invalid release version: $version"
 }
-if ([string]::IsNullOrWhiteSpace($framework)) { throw '项目缺少 TargetFramework' }
 
-$bin = Join-Path (Split-Path -Parent $project) 'bin'
-$output = Join-Path $bin "Release/$framework/win-x64"
-$zip = Join-Path $bin "MiniDeepCoolDigital-$version-x64.zip"
-$temporaryZip = "$zip.partial.zip"
+$stage = Join-Path $PSScriptRoot ".temp/package-release/$([guid]::NewGuid())"
+$output = Join-Path $root "bin/$name-v$version-win-x64.exe"
 
 Push-Location $PSScriptRoot
 try {
-  if (Test-Path -LiteralPath $output) { Remove-Item -LiteralPath $output -Recurse -Force }
-  & $Dotnet build $project -c Release -r win-x64 --no-self-contained -o $output
-  if ($LASTEXITCODE -ne 0) { throw "Release 构建失败，退出码：$LASTEXITCODE" }
+  & $Dotnet publish $project -c Release -r win-x64 --no-self-contained -o $stage
+  if ($LASTEXITCODE -ne 0) { throw "Publish failed ($LASTEXITCODE)" }
 
-  $exe = Join-Path $output 'MiniDeepCoolDigital.exe'
-  foreach ($required in @($exe, (Join-Path $output 'MiniDeepCoolDigital.dll'),
-      (Join-Path $output 'MiniDeepCoolDigital.deps.json'),
-      (Join-Path $output 'MiniDeepCoolDigital.runtimeconfig.json'))) {
-    if (-not (Test-Path -LiteralPath $required -PathType Leaf)) { throw "构建产物缺失：$required" }
+  $files = @(Get-ChildItem -LiteralPath $stage -Force)
+  if ($files.Count -ne 1 -or $files[0].Name -ne "$name.exe" -or $files[0].PSIsContainer) {
+    throw "Expected only $name.exe in $stage. Found: $($files.Name -join ', ')"
   }
-  $productVersion = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
-  if (-not $productVersion.StartsWith($version, [StringComparison]::Ordinal)) {
-    throw "EXE 版本不匹配：$productVersion"
+  $exe = $files[0]
+  if ($exe.VersionInfo.ProductVersion.Split('+')[0] -ne $version.Split('+')[0]) {
+    throw "Unexpected EXE version: $($exe.VersionInfo.ProductVersion)"
   }
 
-  if (Test-Path -LiteralPath $temporaryZip) { Remove-Item -LiteralPath $temporaryZip -Force }
-  try {
-    [System.IO.Compression.ZipFile]::CreateFromDirectory(
-      $output, $temporaryZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
-    $archive = [System.IO.Compression.ZipFile]::Open($temporaryZip, 'Update')
-    try {
-      [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-        $archive, (Join-Path $PSScriptRoot 'README.md'), 'README.md') | Out-Null
-    }
-    finally { $archive.Dispose() }
-    Move-Item -LiteralPath $temporaryZip -Destination $zip -Force
-  }
-  finally {
-    if (Test-Path -LiteralPath $temporaryZip) { Remove-Item -LiteralPath $temporaryZip -Force }
-  }
-  Write-Output $zip
+  Move-Item -LiteralPath $exe.FullName -Destination $output -Force
+  [IO.Directory]::Delete($stage)
+  Write-Output $output
 }
 finally { Pop-Location }

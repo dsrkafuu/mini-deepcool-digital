@@ -13,11 +13,11 @@
 
 ## 运行要求
 
-- Windows 10/11 与 .NET 10 Windows Desktop Runtime
+- Windows 10/11 x64 与 .NET 10 Desktop Runtime x64
 - [PawnIO](https://pawnio.eu/) 驱动，用于读取 CPU 传感器数据
 - CH270 DIGITAL 数显设备
 
-安装运行依赖后，启动 `MiniDeepCoolDigital.exe`，按提示授予管理员权限。在系统托盘中右键程序图标，直接选择 CPU 或 GPU 即可切换显示模式。暂停更新后，CH270 会在等待片刻后自行熄屏。
+安装运行依赖后，将 `MiniDeepCoolDigital-v<版本号>-win-x64.exe` 放到固定目录并启动，按提示授予管理员权限。在系统托盘中右键程序图标，直接选择 CPU 或 GPU 即可切换显示模式。暂停更新后，CH270 会在等待片刻后自行熄屏。
 
 如果已开启开机启动，升级或移动目录后，先退出旧程序，再从新位置运行一次。程序会自动更新计划任务中的程序路径和工作目录。
 
@@ -30,11 +30,11 @@ mise exec -- dotnet build -c Release
 mise exec -- dotnet test -c Release --no-build
 ```
 
-程序位于 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/`。实现细节见[技术方案](docs/technical-plan.md)。
+日常构建产物位于 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/win-x64/`。实现细节见[技术方案](docs/technical-plan.md)。
 
 修改 `assets/DeepCool-original.png` 后，运行 `./tools/generate-icons.ps1` 重新生成应用和托盘共用的多尺寸图标。
 
-需要 Windows x64 压缩包时，运行 `./package-release.ps1`。使用 mise 时可运行 `./package-release.ps1 -Dotnet (mise which dotnet)`。脚本会构建 Release，并按项目版本号在 `src/MiniDeepCoolDigital/bin/` 生成 `MiniDeepCoolDigital-<版本号>-x64.zip`。
+发布时运行 `./package-release.ps1`，使用 mise 时可运行 `./package-release.ps1 -Dotnet (mise which dotnet)`。脚本生成 `src/MiniDeepCoolDigital/bin/MiniDeepCoolDigital-v<版本号>-win-x64.exe`，内嵌图标和硬件访问库，使用系统安装的 .NET 10 Desktop Runtime x64。
 
 ## 添加新设备
 

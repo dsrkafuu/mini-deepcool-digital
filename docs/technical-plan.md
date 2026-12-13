@@ -17,11 +17,11 @@ CH270 DIGITAL 第四块固定显示当前模式的频率。没有 PSU 模式、�
 
 ## 2. 技术栈
 
-- **应用**：单个 .NET 10 Windows 进程，以仓库 `global.json` 固定的 SDK 构建；目标框架 `net10.0-windows`，当前以 Release 构建目录交付。
+- **应用**：单个 .NET 10 Windows 进程，以仓库 `global.json` 固定的 SDK 构建；目标框架 `net10.0-windows`，以使用系统 .NET 10 Desktop Runtime x64 的单文件 EXE 交付。
 - **托盘**：Windows Forms `ApplicationContext` 管理消息循环，隐藏的 `NativeTrayHost` 窗口通过 `Shell_NotifyIconW` 管理图标。按任务栏 DPI 选择 ICO 图像帧，收到 `TaskbarCreated` 后重新注册图标，任务栏尚未就绪时定时重试。菜单在打开时根据当前状态构建，使用 Win32 弹出菜单并跟随系统主题。传感器诊断窗口按需打开。硬件 I/O 和计划任务查询在后台执行。
 - **硬件数据**：进程内直接调用 `LibreHardwareMonitorLib`，首版固定 NuGet 稳定版 `0.9.6`。不启动其图形程序，也不依赖 RTSS 运行。用户现有 RTSS Overlay 的 Internal HAL 仅作本机数值对照。
 - **设备通信**：使用 `HidSharp` `2.6.4` 枚举和访问 Windows HID，CH270 报文在本仓库独立编码。报告 ID、长度和写入方式以 CH270 Windows 实机探针为准。
-- **构建与打包**：日常运行 `dotnet build -c Release`，直接使用 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/` 中的产物；生产打包运行 `package-release.ps1`，构建 win-x64 Release 并在应用项目的 `bin/` 中生成带版本号的 ZIP。不使用 `dotnet publish`。测量整个进程的 CPU 与私有内存，不假定 .NET 必然比官方软件占用更少。
+- **构建与打包**：日常运行 `dotnet build -c Release`，直接使用 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/win-x64/` 中的产物。运行 `package-release.ps1` 时，脚本通过 `dotnet publish` 在应用项目的 `bin/` 中生成带版本号的单文件 EXE，包含托盘图标和硬件访问库。测量整个进程的 CPU 与私有内存，不假定 .NET 必然比官方软件占用更少。
 
 不再保留 Rust、跨进程传感器辅助程序或两套运行时。
 
