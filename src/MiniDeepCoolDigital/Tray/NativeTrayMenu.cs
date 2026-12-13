@@ -3,6 +3,12 @@ using System.Runtime.InteropServices;
 
 namespace MiniDeepCoolDigital.Tray;
 
+internal sealed record TrayMenuItem(string Text, Action? Click = null, bool Checked = false,
+  bool Enabled = true, IReadOnlyList<TrayMenuItem>? Children = null)
+{
+  public static readonly TrayMenuItem Separator = new("");
+}
+
 internal static class NativeTrayMenu
 {
   private const uint MfString = 0x0000;
@@ -11,6 +17,7 @@ internal static class NativeTrayMenu
   private const uint MfPopup = 0x0010;
   private const uint MfSeparator = 0x0800;
   private const uint TpmRightButton = 0x0002;
+  private const uint TpmBottomAlign = 0x0020;
   private const uint TpmNoNotify = 0x0080;
   private const uint TpmReturnCommand = 0x0100;
 
@@ -35,20 +42,20 @@ internal static class NativeTrayMenu
     catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) { }
   }
 
-  public static void Show(IntPtr owner, Point position, ToolStripItemCollection items)
+  public static void Show(IntPtr owner, Point position, IReadOnlyList<TrayMenuItem> items)
   {
     var root = CreatePopupMenu();
     if (root == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
 
-    ToolStripMenuItem? chosen = null;
+    Action? chosen = null;
     try
     {
-      var commands = new Dictionary<uint, ToolStripMenuItem>();
+      var commands = new Dictionary<uint, Action>();
       uint nextId = 1;
       AppendItems(root, items, commands, ref nextId);
       SetForegroundWindow(owner);
       var id = TrackPopupMenuEx(root,
-        TpmRightButton | TpmNoNotify | TpmReturnCommand,
+        TpmRightButton | TpmBottomAlign | TpmNoNotify | TpmReturnCommand,
         position.X, position.Y, owner, IntPtr.Zero);
       PostMessageW(owner, 0, IntPtr.Zero, IntPtr.Zero);
       commands.TryGetValue(id, out chosen);
@@ -58,31 +65,30 @@ internal static class NativeTrayMenu
       DestroyMenu(root);
     }
 
-    chosen?.PerformClick();
+    chosen?.Invoke();
   }
 
-  private static void AppendItems(IntPtr menu, ToolStripItemCollection items,
-    Dictionary<uint, ToolStripMenuItem> commands, ref uint nextId)
+  private static void AppendItems(IntPtr menu, IReadOnlyList<TrayMenuItem> items,
+    Dictionary<uint, Action> commands, ref uint nextId)
   {
-    foreach (ToolStripItem item in items)
+    foreach (var choice in items)
     {
-      if (item is ToolStripSeparator)
+      if (ReferenceEquals(choice, TrayMenuItem.Separator))
       {
         Append(menu, MfSeparator, 0, null);
         continue;
       }
-      if (item is not ToolStripMenuItem choice) continue;
 
       var state = choice.Enabled ? MfString : MfGray;
       if (choice.Checked) state |= MfChecked;
-      var title = (choice.Text ?? string.Empty).Replace("&", "&&");
-      if (choice.DropDownItems.Count > 0)
+      var title = choice.Text.Replace("&", "&&");
+      if (choice.Children is { Count: > 0 } children)
       {
         var child = CreatePopupMenu();
         if (child == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
         try
         {
-          AppendItems(child, choice.DropDownItems, commands, ref nextId);
+          AppendItems(child, children, commands, ref nextId);
           Append(menu, state | MfPopup, (nuint)child, title);
         }
         catch
@@ -94,7 +100,7 @@ internal static class NativeTrayMenu
       else
       {
         var id = nextId++;
-        commands.Add(id, choice);
+        if (choice.Enabled && choice.Click is not null) commands.Add(id, choice.Click);
         Append(menu, state, id, title);
       }
     }

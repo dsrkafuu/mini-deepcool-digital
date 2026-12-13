@@ -18,7 +18,7 @@ CH270 DIGITAL 第四块固定显示当前模式的频率。没有 PSU 模式、�
 ## 2. 技术栈
 
 - **应用**：单个 .NET 10 Windows 进程，以仓库 `global.json` 固定的 SDK 构建；目标框架 `net10.0-windows`，当前以 Release 构建目录交付。
-- **托盘**：Windows Forms `ApplicationContext` 和 `NotifyIcon` 管理生命周期与通知图标；右键菜单通过 Win32 弹出菜单 API 绘制，跟随 Windows 浅色/深色系统主题并支持 PerMonitorV2 DPI。常驻时没有可见主窗口；传感器诊断以可滚动窗口按需打开。菜单事件仅更新状态并通知后台工作者，不阻塞于硬件 I/O 或计划任务查询。
+- **托盘**：Windows Forms `ApplicationContext` 管理消息循环，隐藏的 `NativeTrayHost` 窗口通过 `Shell_NotifyIconW` 管理图标。按任务栏 DPI 选择 ICO 图像帧，收到 `TaskbarCreated` 后重新注册图标，任务栏尚未就绪时定时重试。菜单在打开时根据当前状态构建，使用 Win32 弹出菜单并跟随系统主题。传感器诊断窗口按需打开。硬件 I/O 和计划任务查询在后台执行。
 - **硬件数据**：进程内直接调用 `LibreHardwareMonitorLib`，首版固定 NuGet 稳定版 `0.9.6`。不启动其图形程序，也不依赖 RTSS 运行。用户现有 RTSS Overlay 的 Internal HAL 仅作本机数值对照。
 - **设备通信**：使用 `HidSharp` `2.6.4` 枚举和访问 Windows HID，CH270 报文在本仓库独立编码。报告 ID、长度和写入方式以 CH270 Windows 实机探针为准。
 - **构建与打包**：日常运行 `dotnet build -c Release`，直接使用 `src/MiniDeepCoolDigital/bin/Release/net10.0-windows/` 中的产物；生产打包运行 `package-release.ps1`，构建 win-x64 Release 并在应用项目的 `bin/` 中生成带版本号的 ZIP。不使用 `dotnet publish`。测量整个进程的 CPU 与私有内存，不假定 .NET 必然比官方软件占用更少。
@@ -85,17 +85,20 @@ CPU 频率的聚合口径、不同 CPU/GPU 的传感器名称先通过只读探�
 
 ```text
 状态行（禁用项）：正在初始化… / CH270 · CPU · 1 秒更新 / 已暂停更新 / 未找到 CH270 DIGITAL / 错误说明
+CPU（与 GPU 互斥）
+GPU（与 CPU 互斥）
+持续更新数显（复选）
+更新频率 → 1 秒 / 3 秒 / 5 秒
 设备 → 自动选择 / 已发现设备 / 重新扫描
 GPU 来源 → 自动选择 / 已发现 GPU
-持续更新数显（复选）
-显示模式 → CPU / GPU
-更新频率 → 1 秒 / 3 秒 / 5 秒
 开机启动（复选）
 诊断信息…
 退出
 ```
 
 菜单结构对未来设备保持一致，只按设备能力和数据可用性调整条目。配置保存在当前用户目录 `%LOCALAPPDATA%\MiniDeepCoolDigital\config.json`，包含设备选择、GPU 选择、模式、频率和数显开关，使用临时文件原子替换。开机启动状态由实际计划任务异步查询判定，不在配置中另存一份。用户点击菜单启用时，创建仅面向当前用户登录的计划任务，使用 `InteractiveToken` 与 `HighestAvailable`，启动同一个托盘进程；关闭时删除任务。旧版同名 Run 项在设置时清理。程序不写滚动日志文件，排障通过按需打开的传感器诊断窗口查看与复制。
+
+程序启动时通过任务计划程序 COM 接口核对当前用户的登录任务。已启用的标准任务若仍指向旧位置，会同步更新可执行文件与工作目录，保留其他任务设置。任务不存在、已禁用或包含自定义参数时跳过自动更新。
 
 ## 7. 生命周期与异常
 
@@ -116,7 +119,8 @@ GPU 来源 → 自动选择 / 已发现 GPU
 
 ## 9. 资料
 
-- [Windows Forms NotifyIcon](https://learn.microsoft.com/en-us/dotnet/desktop/winforms/controls/notifyicon-component-overview-windows-forms)
+- [Win32 通知图标与回调消息](https://learn.microsoft.com/en-us/windows/win32/api/shellapi/ns-shellapi-notifyicondataw)
+- [任务计划程序的任务注册与更新](https://learn.microsoft.com/en-us/windows/win32/taskschd/taskfolder-registertask)
 - [LibreHardwareMonitor 项目与集成示例](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
 - [LibreHardwareMonitorLib 0.9.6](https://www.nuget.org/packages/LibreHardwareMonitorLib/0.9.6)
 - [HidSharp 2.6.4](https://www.nuget.org/packages/HidSharp/2.6.4)

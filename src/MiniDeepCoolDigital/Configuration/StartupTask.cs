@@ -1,7 +1,4 @@
-using System.Diagnostics;
 using System.Security.Principal;
-using System.Text;
-using System.Xml;
 using System.Xml.Linq;
 using Microsoft.Win32;
 
@@ -10,37 +7,79 @@ namespace MiniDeepCoolDigital.Configuration;
 internal static class StartupTask
 {
   private static readonly XNamespace TaskNamespace = "http://schemas.microsoft.com/windows/2004/02/mit/task";
-  private const int CommandTimeoutMs = 10_000;
+  private const int TaskUpdate = 4;
+  private const int TaskCreateOrUpdate = 6;
+  private const int InteractiveToken = 3;
 
-  public static string Name => @"\MiniDeepCoolDigital-" + GetCurrentUserSid();
+  public static bool Refresh(bool repairPath = false) => Sync(null, repairPath);
 
-  public static bool IsEnabled() => Run("/Query", "/TN", Name).ExitCode == 0;
+  public static bool SetEnabled(bool enabled) => Sync(enabled, false);
 
-  public static void Enable(string executablePath)
+  private static bool Sync(bool? enabled, bool repairPath)
   {
-    RequireAdministrator();
-    var path = Path.GetFullPath(executablePath);
-    if (!File.Exists(path)) throw new FileNotFoundException("应用程序文件不存在", path);
-
-    var userId = GetCurrentUserSid();
-    var temporary = Path.Combine(Path.GetTempPath(), $"MiniDeepCoolDigital-{Guid.NewGuid():N}.xml");
-    try
+    var path = Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序路径");
+    var sid = GetCurrentUserSid();
+    var name = "MiniDeepCoolDigital-" + sid;
+    dynamic service = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
+    service.Connect();
+    dynamic folder = service.GetFolder(@"\");
+    if (enabled.HasValue)
     {
-      WriteXml(temporary, BuildXml(path, userId));
-      RunRequired("/Create", "/TN", Name, "/XML", temporary, "/F");
+      RequireAdministrator();
+      if (enabled.Value)
+      {
+        folder.RegisterTask(name, BuildXml(path, sid).ToString(), TaskCreateOrUpdate, sid, null, InteractiveToken);
+      }
+      else
+      {
+        folder.DeleteTask(name, 0);
+      }
       RemoveLegacyRunEntry();
     }
-    finally
-    {
-      if (File.Exists(temporary)) File.Delete(temporary);
-    }
+
+    XDocument task;
+    try { task = XDocument.Parse((string)folder.GetTask(name).Xml); }
+    catch (Exception error) when (error.HResult == unchecked((int)0x80070002)) { return false; }
+
+    if (!TryUpdatePath(task, path, out var changed)) return false;
+    if (!changed) return true;
+    if (!repairPath) return false;
+
+    // Update only an existing task. Never recreate a task removed since the query.
+    RequireAdministrator();
+    folder.RegisterTask(name, task.ToString(), TaskUpdate, sid, null, InteractiveToken);
+    return true;
   }
 
-  public static void Disable()
+  internal static bool TryUpdatePath(XDocument task, string executablePath, out bool changed)
   {
-    RequireAdministrator();
-    if (IsEnabled()) RunRequired("/Delete", "/TN", Name, "/F");
-    RemoveLegacyRunEntry();
+    changed = false;
+    var ns = TaskNamespace;
+    var root = task.Root;
+    var triggers = root?.Element(ns + "Triggers");
+    var trigger = triggers?.Element(ns + "LogonTrigger");
+    var actions = root?.Element(ns + "Actions");
+    var exec = actions?.Element(ns + "Exec");
+    if (trigger is null || triggers!.Elements().Count() != 1 ||
+        (bool?)trigger.Element(ns + "Enabled") == false ||
+        (bool?)root?.Element(ns + "Settings")?.Element(ns + "Enabled") == false ||
+        exec is null || actions!.Elements().Count() != 1 ||
+        !string.IsNullOrWhiteSpace(exec.Element(ns + "Arguments")?.Value) ||
+        string.IsNullOrWhiteSpace(exec.Element(ns + "Command")?.Value))
+      return false;
+
+    var path = Path.GetFullPath(executablePath);
+    var directory = Path.GetDirectoryName(path)!;
+    var command = exec.Element(ns + "Command")!.Value;
+    var workingDirectory = exec.Element(ns + "WorkingDirectory")?.Value ?? "";
+    if (string.Equals(command, path, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(Path.TrimEndingDirectorySeparator(workingDirectory), directory, StringComparison.OrdinalIgnoreCase))
+      return true;
+
+    exec.SetElementValue(ns + "Command", path);
+    exec.SetElementValue(ns + "WorkingDirectory", directory);
+    changed = true;
+    return true;
   }
 
   internal static XDocument BuildXml(string executablePath, string userId)
@@ -73,16 +112,6 @@ internal static class StartupTask
           new XElement(TaskNamespace + "WorkingDirectory", workingDirectory)))));
   }
 
-  internal static void WriteXml(string filePath, XDocument task)
-  {
-    using var writer = XmlWriter.Create(filePath, new XmlWriterSettings
-    {
-      Encoding = new UnicodeEncoding(false, true),
-      Indent = true
-    });
-    task.Save(writer);
-  }
-
   private static string GetCurrentUserSid()
   {
     using var identity = WindowsIdentity.GetCurrent();
@@ -100,38 +129,5 @@ internal static class StartupTask
   {
     using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", writable: true);
     key?.DeleteValue("MiniDeepCoolDigital", throwOnMissingValue: false);
-  }
-
-  private static void RunRequired(params string[] arguments)
-  {
-    var (exitCode, error) = Run(arguments);
-    if (exitCode != 0)
-    {
-      var detail = string.IsNullOrWhiteSpace(error) ? $"错误码 {exitCode}" : $"错误码 {exitCode}：{error}";
-      throw new InvalidOperationException($"计划任务操作失败，{detail}");
-    }
-  }
-
-  private static (int ExitCode, string Error) Run(params string[] arguments)
-  {
-    var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "schtasks.exe"))
-    {
-      UseShellExecute = false,
-      CreateNoWindow = true,
-      RedirectStandardOutput = true,
-      RedirectStandardError = true
-    };
-    foreach (var argument in arguments) start.ArgumentList.Add(argument);
-    using var process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 Windows 任务计划程序工具");
-    var stdoutTask = process.StandardOutput.ReadToEndAsync();
-    var stderrTask = process.StandardError.ReadToEndAsync();
-    if (!process.WaitForExit(CommandTimeoutMs))
-    {
-      try { process.Kill(entireProcessTree: true); } catch { /* Best effort cleanup. */ }
-      throw new InvalidOperationException("Windows 任务计划程序操作超时");
-    }
-    Task.WaitAll([stdoutTask, stderrTask], 1000);
-    var error = stderrTask.IsCompletedSuccessfully ? stderrTask.Result.Trim() : string.Empty;
-    return (process.ExitCode, error);
   }
 }

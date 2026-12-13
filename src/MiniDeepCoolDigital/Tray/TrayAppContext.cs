@@ -11,26 +11,16 @@ internal sealed class TrayAppContext : ApplicationContext
 {
   private const string AppTitle = "Mini DeepCool Digital";
   private const int MaxTooltipLength = 127;
-  private static readonly object AutoChoiceTag = new();
 
-  private readonly Form _dispatcher = new() { ShowInTaskbar = false };
-  private readonly NotifyIcon _icon;
-  private readonly Icon _trayIcon;
-  private readonly ContextMenuStrip _menu = new();
+  private readonly NativeTrayHost _host;
   private readonly DisplayWorker _worker;
-  private readonly ToolStripMenuItem _status = new("正在初始化…") { Enabled = false };
-  private readonly ToolStripMenuItem _devices = new("设备");
-  private readonly ToolStripMenuItem _gpus = new("GPU 来源");
-  private readonly ToolStripMenuItem _display = new("持续更新数显");
-  private readonly ToolStripMenuItem _cpu = new("CPU");
-  private readonly ToolStripMenuItem _gpu = new("GPU");
-  private readonly ToolStripMenuItem _startup = new("开机启动");
-  private readonly Dictionary<int, ToolStripMenuItem> _intervals = [];
-  private IReadOnlyList<DeviceChoice>? _shownDevices;
-  private IReadOnlyList<GpuChoice>? _shownGpus;
+  private IReadOnlyList<DeviceChoice> _devices = [];
+  private IReadOnlyList<GpuChoice> _gpus = [];
   private AppSettings _settings;
+  private string _status = "正在初始化…";
   private DiagnosticsForm? _diagnosticsForm;
   private bool _menuOpen;
+  private bool _startupEnabled;
   private bool _startupBusy;
   private bool _exiting;
   private bool _disposed;
@@ -38,80 +28,28 @@ internal sealed class TrayAppContext : ApplicationContext
   public TrayAppContext()
   {
     NativeTrayMenu.EnableDarkMode();
-    _ = _dispatcher.Handle;
     _settings = SettingsStore.Load(out var warning);
+    _host = new NativeTrayHost(AppTitle);
+    _host.MenuRequested += ShowMenu;
     _worker = new DisplayWorker(_settings);
     _worker.StatusChanged += value => Post(() => SetStatus(value));
-    _worker.ChoicesChanged += (devices, gpus) => Post(() => UpdateChoices(devices, gpus));
-
-    _menu.Items.Add(_status);
-    _menu.Items.Add(new ToolStripSeparator());
-    _menu.Items.Add(_devices);
-    _menu.Items.Add(_gpus);
-    _menu.Items.Add(new ToolStripSeparator());
-    _menu.Items.Add(_display);
-    _display.Click += (_, _) => Change(_settings with { DisplayEnabled = !_settings.DisplayEnabled });
-
-    var modes = new ToolStripMenuItem("显示模式");
-    modes.DropDownItems.AddRange([_cpu, _gpu]);
-    _cpu.Click += (_, _) => Change(_settings with { Mode = DisplayMode.Cpu });
-    _gpu.Click += (_, _) => Change(_settings with { Mode = DisplayMode.Gpu });
-    _menu.Items.Add(modes);
-
-    var frequencies = new ToolStripMenuItem("更新频率");
-    foreach (var seconds in new[] { 1, 3, 5 })
-    {
-      var item = new ToolStripMenuItem($"{seconds} 秒");
-      item.Click += (_, _) => Change(_settings with { UpdateSeconds = seconds });
-      _intervals.Add(seconds, item);
-      frequencies.DropDownItems.Add(item);
-    }
-    _menu.Items.Add(frequencies);
-    _menu.Items.Add(new ToolStripSeparator());
-    _startup.Click += (_, _) => ToggleStartupAsync();
-    _menu.Items.Add(_startup);
-    _menu.Items.Add(new ToolStripMenuItem("诊断信息…", null, (_, _) => ShowDiagnosticsAsync()));
-    _menu.Items.Add(new ToolStripMenuItem("退出", null, (_, _) => ExitAsync()));
-
-    RebuildDeviceChoices([]);
-    RebuildGpuChoices([]);
-    SyncChecks();
-
-    try
-    {
-      _trayIcon = LoadTrayIcon();
-    }
-    catch
-    {
-      _menu.Dispose();
-      _dispatcher.Dispose();
-      throw;
-    }
-
-    _icon = new NotifyIcon
-    {
-      Icon = _trayIcon,
-      Text = AppTitle,
-      Visible = true
-    };
-    _icon.MouseUp += OnTrayMouseUp;
-
+    _worker.ChoicesChanged += (devices, gpus) => Post(() => (_devices, _gpus) = (devices, gpus));
     SystemEvents.PowerModeChanged += OnPowerModeChanged;
     SystemEvents.SessionEnding += OnSessionEnding;
-    SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
-
     if (warning is not null) SetStatus(warning);
     _worker.Start();
-    RefreshStartupStateAsync();
+    UpdateStartupAsync(repairPath: true);
   }
 
-  private void OnTrayMouseUp(object? sender, MouseEventArgs e)
+  private void ShowMenu(Point position)
   {
-    if (e.Button != MouseButtons.Right || _menuOpen || _exiting) return;
+    if (_menuOpen || _exiting) return;
     _menuOpen = true;
     try
     {
-      NativeTrayMenu.Show(_dispatcher.Handle, Cursor.Position, _menu.Items);
+      var items = TrayMenu.Build(_settings, _status, _devices, _gpus, _startupEnabled, _startupBusy,
+        Change, _worker.Rescan, () => UpdateStartupAsync(toggle: true), ShowDiagnosticsAsync, ExitAsync);
+      NativeTrayMenu.Show(_host.Handle, position, items);
     }
     catch (Exception error)
     {
@@ -120,7 +58,7 @@ internal sealed class TrayAppContext : ApplicationContext
     finally
     {
       _menuOpen = false;
-      if (!_exiting) RefreshStartupStateAsync();
+      UpdateStartupAsync();
     }
   }
 
@@ -131,17 +69,11 @@ internal sealed class TrayAppContext : ApplicationContext
 
   private void OnSessionEnding(object? sender, SessionEndingEventArgs e) => Post(ExitAsync);
 
-  private void OnUserPreferenceChanged(object? sender, UserPreferenceChangedEventArgs e)
-  {
-    if (e.Category is UserPreferenceCategory.General or UserPreferenceCategory.Color)
-      Post(NativeTrayMenu.RefreshTheme);
-  }
-
   private void SetStatus(string status)
   {
     if (_disposed) return;
-    _status.Text = status;
-    _icon.Text = FormatTooltip(status);
+    _status = status;
+    _host.UpdateTooltip(FormatTooltip(status));
   }
 
   internal static string FormatTooltip(string status)
@@ -152,150 +84,33 @@ internal sealed class TrayAppContext : ApplicationContext
       : combined[..(MaxTooltipLength - 1)] + "…";
   }
 
-  private void UpdateChoices(IReadOnlyList<DeviceChoice> devices, IReadOnlyList<GpuChoice> gpus)
-  {
-    if (_disposed) return;
-    if (_shownDevices is null || !_shownDevices.SequenceEqual(devices))
-    {
-      _shownDevices = devices.ToArray();
-      RebuildDeviceChoices(devices);
-    }
-    if (_shownGpus is null || !_shownGpus.SequenceEqual(gpus))
-    {
-      _shownGpus = gpus.ToArray();
-      RebuildGpuChoices(gpus);
-    }
-  }
-
-  private void RebuildDeviceChoices(IReadOnlyList<DeviceChoice> devices)
-  {
-    ClearChoices(_devices);
-    var automatic = new ToolStripMenuItem("自动选择")
-    {
-      Checked = _settings.DevicePath is null,
-      Tag = AutoChoiceTag
-    };
-    automatic.Click += (_, _) => Change(_settings with { DevicePath = null });
-    _devices.DropDownItems.Add(automatic);
-    for (var index = 0; index < devices.Count; index++)
-    {
-      var device = devices[index];
-      var item = new ToolStripMenuItem($"{device.Name} · {index + 1}")
-      {
-        Checked = _settings.DevicePath == device.Path,
-        Tag = device.Path
-      };
-      item.Click += (_, _) => Change(_settings with { DevicePath = device.Path });
-      _devices.DropDownItems.Add(item);
-    }
-    _devices.DropDownItems.Add(new ToolStripSeparator());
-    _devices.DropDownItems.Add(new ToolStripMenuItem("重新扫描", null, (_, _) => _worker.Rescan()));
-  }
-
-  private void RebuildGpuChoices(IReadOnlyList<GpuChoice> gpus)
-  {
-    ClearChoices(_gpus);
-    var autoGpu = new ToolStripMenuItem("自动选择")
-    {
-      Checked = _settings.GpuIdentifier is null,
-      Tag = AutoChoiceTag
-    };
-    autoGpu.Click += (_, _) => Change(_settings with { GpuIdentifier = null });
-    _gpus.DropDownItems.Add(autoGpu);
-    foreach (var gpu in gpus)
-    {
-      var item = new ToolStripMenuItem(gpu.Name)
-      {
-        Checked = _settings.GpuIdentifier == gpu.Identifier,
-        Tag = gpu.Identifier
-      };
-      item.Click += (_, _) => Change(_settings with { GpuIdentifier = gpu.Identifier });
-      _gpus.DropDownItems.Add(item);
-    }
-  }
-
-  private static void ClearChoices(ToolStripMenuItem menu)
-  {
-    var oldItems = menu.DropDownItems.Cast<ToolStripItem>().ToArray();
-    menu.DropDownItems.Clear();
-    foreach (var item in oldItems) item.Dispose();
-  }
-
   private void Change(AppSettings settings)
   {
     _settings = settings.Validated();
-    SyncChecks();
-    foreach (var item in _devices.DropDownItems.OfType<ToolStripMenuItem>())
-    {
-      if (ReferenceEquals(item.Tag, AutoChoiceTag)) item.Checked = _settings.DevicePath is null;
-      else if (item.Tag is string path) item.Checked = path == _settings.DevicePath;
-    }
-    foreach (var item in _gpus.DropDownItems.OfType<ToolStripMenuItem>())
-    {
-      if (ReferenceEquals(item.Tag, AutoChoiceTag)) item.Checked = _settings.GpuIdentifier is null;
-      else if (item.Tag is string id) item.Checked = id == _settings.GpuIdentifier;
-    }
     try { SettingsStore.Save(_settings); }
     catch (Exception error) { SetStatus("配置保存失败：" + error.Message); }
     _worker.Update(_settings);
   }
 
-  private void SyncChecks()
-  {
-    _display.Checked = _settings.DisplayEnabled;
-    _cpu.Checked = _settings.Mode == DisplayMode.Cpu;
-    _gpu.Checked = _settings.Mode == DisplayMode.Gpu;
-    foreach (var (seconds, item) in _intervals) item.Checked = _settings.UpdateSeconds == seconds;
-  }
-
-  internal static Icon LoadTrayIcon()
-  {
-    using var resource = typeof(TrayAppContext).Assembly.GetManifestResourceStream("MiniDeepCoolDigital.Assets.DeepCool.ico")
-      ?? throw new InvalidOperationException("缺少托盘图标资源");
-    return new Icon(resource, SystemInformation.SmallIconSize);
-  }
-
-  private async void RefreshStartupStateAsync()
-  {
-    if (_startupBusy || _exiting) return;
-    try
-    {
-      var enabled = await Task.Run(StartupTask.IsEnabled);
-      Post(() =>
-      {
-        if (!_disposed && !_startupBusy) _startup.Checked = enabled;
-      });
-    }
-    catch
-    {
-      // Keep the last known menu state if Task Scheduler query fails transiently.
-    }
-  }
-
-  private async void ToggleStartupAsync()
+  private async void UpdateStartupAsync(bool toggle = false, bool repairPath = false)
   {
     if (_startupBusy || _exiting) return;
     _startupBusy = true;
-    _startup.Enabled = false;
     try
     {
-      var enabled = await Task.Run(() =>
-      {
-        if (StartupTask.IsEnabled()) StartupTask.Disable();
-        else StartupTask.Enable(Environment.ProcessPath ?? throw new InvalidOperationException("无法确定程序路径"));
-        return StartupTask.IsEnabled();
-      });
-      if (!_disposed) _startup.Checked = enabled;
+      var desired = !_startupEnabled;
+      _startupEnabled = await Task.Run(() =>
+        toggle ? StartupTask.SetEnabled(desired) : StartupTask.Refresh(repairPath));
     }
     catch (Exception error)
     {
-      MessageBox.Show(error.Message, "开机启动设置失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+      if (_exiting || _disposed) return;
+      if (toggle)
+        MessageBox.Show(error.Message, "开机启动设置失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+      else if (repairPath)
+        SetStatus("开机启动检查失败：" + error.Message);
     }
-    finally
-    {
-      _startupBusy = false;
-      if (!_disposed) _startup.Enabled = true;
-    }
+    finally { _startupBusy = false; }
   }
 
   private async void ShowDiagnosticsAsync()
@@ -316,7 +131,7 @@ internal sealed class TrayAppContext : ApplicationContext
     if (_disposed || _exiting) return;
     if (_diagnosticsForm is null)
     {
-      _diagnosticsForm = new DiagnosticsForm(AppTitle, _trayIcon, _worker.DescribeAsync);
+      _diagnosticsForm = new DiagnosticsForm(AppTitle, _worker.DescribeAsync);
       _diagnosticsForm.FormClosed += (_, _) => _diagnosticsForm = null;
     }
     _diagnosticsForm.ShowDetails(details);
@@ -328,7 +143,7 @@ internal sealed class TrayAppContext : ApplicationContext
     _exiting = true;
     if (!_disposed)
     {
-      _icon.Visible = false;
+      _host.RemoveIcon();
       _diagnosticsForm?.Close();
     }
     try { await _worker.StopAsync(); }
@@ -343,24 +158,20 @@ internal sealed class TrayAppContext : ApplicationContext
       _disposed = true;
       SystemEvents.PowerModeChanged -= OnPowerModeChanged;
       SystemEvents.SessionEnding -= OnSessionEnding;
-      SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
-      _icon.MouseUp -= OnTrayMouseUp;
-      _icon.Visible = false;
+      _host.MenuRequested -= ShowMenu;
+      _host.RemoveIcon();
       _diagnosticsForm?.Dispose();
       _diagnosticsForm = null;
       try { _worker.StopAsync().GetAwaiter().GetResult(); } catch { /* Best effort shutdown. */ }
-      _icon.Dispose();
-      _trayIcon.Dispose();
-      _menu.Dispose();
-      _dispatcher.Dispose();
+      _host.Dispose();
     }
     base.Dispose(disposing);
   }
 
   private void Post(Action action)
   {
-    if (_disposed || _dispatcher.IsDisposed || !_dispatcher.IsHandleCreated) return;
-    try { _dispatcher.BeginInvoke(action); }
+    if (_disposed || _host.IsDisposed || !_host.IsHandleCreated) return;
+    try { _host.BeginInvoke(action); }
     catch (Exception error) when (error is InvalidOperationException or ObjectDisposedException) { /* UI is closing. */ }
   }
 }

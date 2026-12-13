@@ -23,27 +23,46 @@ public sealed class StartupTaskTests
   }
 
   [TestMethod]
-  public void TaskXmlUsesUtf16AndPreservesChineseDescription()
+  public void MovingExecutableUpdatesOnlyCommandAndWorkingDirectory()
   {
-    var filePath = Path.Combine(Path.GetTempPath(), $"MiniDeepCoolDigital-{Guid.NewGuid():N}.xml");
-    try
-    {
-      StartupTask.WriteXml(filePath, StartupTask.BuildXml(@"C:\MiniDeepCoolDigital.exe", "S-1-5-21-123"));
+    const string path = @"D:\软件 & Tools\MiniDeepCoolDigital.exe";
+    var task = StartupTask.BuildXml(@"C:\旧目录\MiniDeepCoolDigital.exe", "S-1-5-21-123");
+    Assert.IsTrue(StartupTask.TryUpdatePath(task, path, out var changed));
+    Assert.IsTrue(changed);
+    Assert.IsTrue(XNode.DeepEquals(StartupTask.BuildXml(path, "S-1-5-21-123"), task));
+    Assert.IsTrue(StartupTask.TryUpdatePath(task, path.ToUpperInvariant(), out changed));
+    Assert.IsFalse(changed);
+  }
 
-      var bytes = File.ReadAllBytes(filePath);
-      Assert.IsTrue(bytes.Length >= 2);
-      Assert.AreEqual(0xFF, bytes[0]);
-      Assert.AreEqual(0xFE, bytes[1]);
+  [TestMethod]
+  public void RepairsMissingOrStaleWorkingDirectoryEvenIfCommandMatches()
+  {
+    const string path = @"C:\Apps\MiniDeepCoolDigital.exe";
+    var task = StartupTask.BuildXml(path, "S-1-5-21-123");
+    var ns = task.Root!.Name.Namespace;
+    var directory = task.Descendants(ns + "WorkingDirectory").Single();
+    directory.Value = @"C:\Old";
+    Assert.IsTrue(StartupTask.TryUpdatePath(task, path, out var changed));
+    Assert.IsTrue(changed);
+    Assert.AreEqual(@"C:\Apps", directory.Value);
+    directory.Remove();
+    Assert.IsTrue(StartupTask.TryUpdatePath(task, path, out changed));
+    Assert.IsTrue(changed);
+    Assert.AreEqual(@"C:\Apps", task.Descendants(ns + "WorkingDirectory").Single().Value);
+  }
 
-      var xml = File.ReadAllText(filePath);
-      StringAssert.Contains(xml, "encoding=\"utf-16\"");
-      var ns = (XNamespace)"http://schemas.microsoft.com/windows/2004/02/mit/task";
-      Assert.AreEqual("自动启动 MiniDeepCoolDigital 托盘数显软件。",
-        XDocument.Load(filePath).Descendants(ns + "Description").Single().Value);
-    }
-    finally
-    {
-      if (File.Exists(filePath)) File.Delete(filePath);
-    }
+  [TestMethod]
+  [DataRow("Settings", "Enabled", "false")]
+  [DataRow("LogonTrigger", "Enabled", "false")]
+  [DataRow("Exec", "Arguments", "--custom")]
+  public void DoesNotMigrateDisabledOrCustomTasks(string parent, string field, string value)
+  {
+    var task = StartupTask.BuildXml(@"C:\Old\MiniDeepCoolDigital.exe", "S-1-5-21-123");
+    var ns = task.Root!.Name.Namespace;
+    task.Descendants(ns + parent).Single().SetElementValue(ns + field, value);
+    var before = task.ToString();
+    Assert.IsFalse(StartupTask.TryUpdatePath(task, @"D:\App.exe", out var changed));
+    Assert.IsFalse(changed);
+    Assert.AreEqual(before, task.ToString());
   }
 }

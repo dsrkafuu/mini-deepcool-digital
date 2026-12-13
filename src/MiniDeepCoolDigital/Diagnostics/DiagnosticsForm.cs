@@ -3,6 +3,7 @@ namespace MiniDeepCoolDigital.Diagnostics;
 internal sealed class DiagnosticsForm : Form
 {
   private readonly Font _detailsFont = new("Consolas", 9.5f);
+  private readonly Icon? _appIcon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
   private readonly TextBox _details = new()
   {
     Dock = DockStyle.Fill,
@@ -12,10 +13,10 @@ internal sealed class DiagnosticsForm : Form
     WordWrap = false
   };
 
-  public DiagnosticsForm(string appTitle, Icon icon, Func<Task<string>> describeAsync)
+  public DiagnosticsForm(string appTitle, Func<Task<string>> describeAsync)
   {
     Text = $"传感器诊断 - {appTitle}";
-    Icon = icon;
+    Icon = _appIcon;
     StartPosition = FormStartPosition.CenterScreen;
     Size = new Size(640, 480);
     MinimumSize = new Size(460, 320);
@@ -72,6 +73,10 @@ internal sealed class DiagnosticsForm : Form
   protected override void Dispose(bool disposing)
   {
     base.Dispose(disposing);
-    if (disposing) _detailsFont.Dispose();
+    if (disposing)
+    {
+      _appIcon?.Dispose();
+      _detailsFont.Dispose();
+    }
   }
 }
